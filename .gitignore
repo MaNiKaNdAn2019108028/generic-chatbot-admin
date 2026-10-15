@@ -1,0 +1,40 @@
+﻿# Secrets and environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python virtual environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local runtime database and uploaded data
+backend/data/
+backend/**/*.db
+backend/**/*.sqlite
+backend/**/*.sqlite3
+
+# Frontend dependencies and generated builds
+node_modules/
+dist/
+dist-ssr/
+.vite/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Editor files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
