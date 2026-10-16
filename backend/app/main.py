@@ -32,6 +32,7 @@ from app.chatbot_client import (
     upload_knowledge_file,
 )
 from app.database import get_connection, init_db
+from app.integration_validation import validate_integrations
 
 
 logger = logging.getLogger(__name__)
@@ -483,6 +484,12 @@ def publish_configuration(application_id: str):
             status_code=422,
             detail="System instructions are required.",
         )
+
+    # Validate integrations BEFORE indexing knowledge or changing the active version.
+    try:
+        validate_integrations(published_config.get("integrations", []))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # --------------------------------------------------------
     # 3. Validate the configured knowledge sources.
