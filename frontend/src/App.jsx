@@ -5,6 +5,10 @@ import {
   saveDraft,
   publishDraft,
   uploadKnowledgeFile,
+  getFrontendSettings,
+  applyFrontendSettings,
+  uploadFrontendLogo,
+  generateSystemInstructionSuggestion,
 } from './adminApi.js'
 import './App.css'
 
@@ -18,6 +22,60 @@ const initialConfig = {
   allowReadOnlyApis: true,
 }
 
+const DEFAULT_FRONTEND_SETTINGS = {
+  enabled: false,
+  label: 'Ask AI',
+  size: 58,
+  backgroundMode: 'gradient',
+  backgroundColor: '#215cff',
+  gradientEndColor: '#6e8dff',
+  textColor: '#ffffff',
+  fontSize: 13,
+  icon: 'sparkles',
+  logoUrl: '',
+  shape: 'oval',
+  displayMode: 'logo-text',
+  entranceAnimation: 'none',
+  attentionEffect: 'none',
+  hoverEffect: 'none',
+  clickEffect: 'none',
+  chatWindowAnimation: 'none',
+  welcomeBubbleEnabled: false,
+  welcomeMessage: 'Hi! How can I help?',
+  welcomeDelaySeconds: 0,
+  notificationDotEnabled: false,
+  position: 'bottom-right',
+  horizontalOffset: 24,
+  verticalOffset: 24,
+  mobileSize: 54,
+}
+
+const FRONTEND_COLOR_PALETTE = [
+  { label: 'Indigo', value: '#4f46e5' },
+  { label: 'Navy', value: '#1e3a8a' },
+  { label: 'Royal blue', value: '#1d4ed8' },
+  { label: 'Teal', value: '#0f766e' },
+  { label: 'Emerald', value: '#047857' },
+  { label: 'Charcoal', value: '#334155' },
+  { label: 'Slate', value: '#475569' },
+  { label: 'Plum', value: '#6b21a8' },
+  { label: 'Burgundy', value: '#881337' },
+  { label: 'Deep teal', value: '#115e59' },
+]
+
+const FRONTEND_BUTTON_SHAPES = [
+  { value: 'circle', label: 'Circle' },
+  { value: 'oval', label: 'Oval' },
+  { value: 'pill', label: 'Pill' },
+  { value: 'rounded-square', label: 'Rounded square' },
+  { value: 'soft-square', label: 'Soft-corner square' },
+  { value: 'rounded-rectangle', label: 'Rounded rectangle' },
+  { value: 'rounded-triangle', label: 'Rounded triangle' },
+  { value: 'soft-triangle', label: 'Soft-edge triangle' },
+  { value: 'rounded-diamond', label: 'Rounded diamond' },
+  { value: 'rounded-hexagon', label: 'Rounded hexagon' },
+]
+
 const navigation = [
   { id: 'overview', label: 'Overview', icon: '⌂', group: 'Workspace' },
   { id: 'instructions', label: 'System instructions', icon: '▤', group: 'Configure' },
@@ -25,6 +83,7 @@ const navigation = [
   { id: 'knowledge', label: 'Knowledge sources', icon: '▧', group: 'Configure' },
   { id: 'integrations', label: 'API integrations', icon: '⌘', group: 'Configure' },
   { id: 'permissions', label: 'Permissions & safety', icon: '◇', group: 'Security' },
+  { id: 'frontend', label: 'Frontend', icon: '✦', group: 'Security' },
 ]
 
 function Icon({ children }) {
@@ -93,6 +152,17 @@ export default function App() {
   const [isUploadingFiles, setIsUploadingFiles] = useState(false)
   const [activeVersion, setActiveVersion] = useState(0)
 
+  // System instructions AI mode v1
+  const [instructionPrompt, setInstructionPrompt] = useState('')
+  const [instructionSuggestion, setInstructionSuggestion] = useState('')
+  const [instructionSuggestionError, setInstructionSuggestionError] = useState('')
+  const [isGeneratingInstructionSuggestion, setIsGeneratingInstructionSuggestion] = useState(false)
+  const [frontendSettings, setFrontendSettings] = useState({ ...DEFAULT_FRONTEND_SETTINGS })
+  const [frontendSettingsLoading, setFrontendSettingsLoading] = useState(true)
+  const [isApplyingFrontend, setIsApplyingFrontend] = useState(false)
+  const [isUploadingFrontendLogo, setIsUploadingFrontendLogo] = useState(false)
+  const [frontendSettingsError, setFrontendSettingsError] = useState('')
+
   // Load the saved draft when the Admin page opens.
   useEffect(() => {
     let cancelled = false
@@ -115,7 +185,6 @@ export default function App() {
             Array.isArray(savedSources) ? savedSources : [],
           )
         }
-
 
         const savedIntegrations = result?.draft?.integrations
 
@@ -141,7 +210,6 @@ export default function App() {
             : [],
         )
 
-
         setActiveVersion(Number(result?.activeVersion) || 0)
         setConfigLoadStatus('ready')
       } catch (error) {
@@ -159,6 +227,33 @@ export default function App() {
     return () => {
       cancelled = true
     }
+  }, [])
+
+  // Frontend appearance has its own endpoint and lifecycle; it never calls publishDraft().
+  useEffect(() => {
+    let cancelled = false
+    getFrontendSettings()
+      .then((result) => {
+        if (cancelled) return
+        const savedFrontendDraft =
+          result?.draft && typeof result.draft === 'object'
+            ? result.draft
+            : {}
+        setFrontendSettings({
+          ...DEFAULT_FRONTEND_SETTINGS,
+          ...savedFrontendDraft,
+          // These controls were removed; keep their defaults fixed.
+          position: DEFAULT_FRONTEND_SETTINGS.position,
+          chatWindowAnimation: DEFAULT_FRONTEND_SETTINGS.chatWindowAnimation,
+        })
+        setFrontendSettingsLoading(false)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setFrontendSettingsError(error.message || 'Could not load frontend settings.')
+        setFrontendSettingsLoading(false)
+      })
+    return () => { cancelled = true }
   }, [])
 
   const page =
@@ -701,6 +796,40 @@ export default function App() {
     )
   }
 
+  async function generateInstructionSuggestion() {
+    const prompt = instructionPrompt.trim()
+    if (prompt.length < 3) {
+      setInstructionSuggestionError('Describe what you need your assistant to do.')
+      return
+    }
+
+    setIsGeneratingInstructionSuggestion(true)
+    setInstructionSuggestionError('')
+    setInstructionSuggestion('')
+    try {
+      const result = await generateSystemInstructionSuggestion({
+        prompt,
+      })
+      const suggestion = typeof result?.suggestion === 'string' ? result.suggestion.trim() : ''
+      if (!suggestion) throw new Error('The AI did not return a system instruction suggestion.')
+      setInstructionSuggestion(suggestion)
+    } catch (error) {
+      setInstructionSuggestionError(error?.message || 'Could not generate a suggestion. Please try again.')
+    } finally {
+      setIsGeneratingInstructionSuggestion(false)
+    }
+  }
+
+  async function copyInstructionSuggestion() {
+    if (!instructionSuggestion) return
+    try {
+      await navigator.clipboard.writeText(instructionSuggestion)
+      setToast('AI suggestion copied. Review it before applying your system instructions.')
+    } catch {
+      setInstructionSuggestionError('Clipboard access failed. Select the suggestion text and copy it manually.')
+    }
+  }
+
   function renderInstructions() {
     return (
       <>
@@ -760,20 +889,71 @@ export default function App() {
             </div>
           </div>
 
-          <aside className="panel tip-panel">
-            <div className="tip-icon">✦</div>
-            <h3>Good instructions are specific</h3>
-            <p>
-              Define the assistant's role, approved sources, limits, privacy
-              rules, and what to do when information is missing.
-            </p>
-            <ul>
-              <li>Use approved knowledge and APIs only.</li>
-              <li>Never invent application facts.</li>
-              <li>Do not claim an action succeeded without confirmation.</li>
-              <li>Keep business-changing actions blocked.</li>
-            </ul>
-          </aside>
+          <div className="panel instruction-ai-panel">
+          <div className="instruction-ai-header">
+            <div className="instruction-ai-mark" aria-hidden="true">✦</div>
+            <div className="instruction-ai-heading-copy">
+              <div className="instruction-ai-eyebrow">AI MODE</div>
+              <h3>AI instruction assistant</h3>
+              <p>Describe what your assistant should do. Get a tailored draft to review and copy into your instructions.</p>
+            </div>
+          </div>
+
+          <label className="field-label instruction-ai-label" htmlFor="instruction-ai-prompt">WHAT SHOULD YOUR ASSISTANT DO?</label>
+          <textarea
+            id="instruction-ai-prompt"
+            className="instruction-ai-textarea"
+            value={instructionPrompt}
+            onChange={(event) => setInstructionPrompt(event.target.value)}
+            maxLength={4000}
+            rows={5}
+            placeholder="For example: Write system instructions for my e-commerce application. Help customers find products, compare published prices, and answer questions using approved information."
+          />
+          <div className="instruction-ai-input-footer">
+            <span>{instructionPrompt.length}/4000 characters</span>
+            <button
+              type="button"
+              className="button button-primary instruction-ai-generate"
+              onClick={generateInstructionSuggestion}
+              disabled={isGeneratingInstructionSuggestion || instructionPrompt.trim().length < 3}
+            >
+              {isGeneratingInstructionSuggestion ? <><span className="instruction-ai-spinner" aria-hidden="true" />Analyzing request…</> : <>✦ Generate suggestion</>}
+            </button>
+          </div>
+
+          {instructionSuggestionError && (
+            <div className="instruction-ai-error" role="alert">{instructionSuggestionError}</div>
+          )}
+
+          {instructionSuggestion && (
+            <div className="instruction-ai-result">
+              <div className="instruction-ai-result-header">
+                <div>
+                  <h4>Suggested system instructions</h4>
+                  <p>Review and edit this draft before copying it into the editor.</p>
+                </div>
+                <span className="instruction-ai-result-badge">DRAFT</span>
+              </div>
+              <textarea
+                className="instruction-ai-textarea instruction-ai-suggestion-textarea"
+                aria-label="Suggested system instructions"
+                value={instructionSuggestion}
+                onChange={(event) => setInstructionSuggestion(event.target.value)}
+                rows={12}
+              />
+              <div className="instruction-ai-result-actions">
+                <span className="instruction-ai-review-note">AI-generated content can be wrong. Review before publishing.</span>
+                <button type="button" className="button button-secondary" onClick={copyInstructionSuggestion}>
+                  Copy suggestion
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="instruction-ai-boundary">
+            <span className="instruction-ai-boundary-icon" aria-hidden="true">i</span>
+            <p>This creates a suggestion only. It does not modify or publish your current instructions.</p>
+          </div>
+        </div>
         </div>
       </>
     )
@@ -1267,6 +1447,419 @@ export default function App() {
     )
   }
 
+  function updateFrontendSetting(key, value) {
+    setFrontendSettings((current) => ({ ...current, [key]: value, enabled: true }));
+  }
+
+  function resetFrontendSettings() {
+    setFrontendSettings({ ...DEFAULT_FRONTEND_SETTINGS });
+    setFrontendSettingsError("");
+    setToast("Preview reset to the original Ask AI design. Click Apply Frontend Changes to publish the reset.");
+  }
+
+  async function applyFrontendChanges() {
+    setIsApplyingFrontend(true);
+    setFrontendSettingsError("");
+    try {
+      const settingsToApply = {
+        ...frontendSettings,
+        // Keep removed controls pinned to their product defaults.
+        position: DEFAULT_FRONTEND_SETTINGS.position,
+        chatWindowAnimation: DEFAULT_FRONTEND_SETTINGS.chatWindowAnimation,
+      };
+      const result = await applyFrontendSettings(settingsToApply);
+      setFrontendSettings({
+        ...settingsToApply,
+        ...(result.settings || {}),
+        position: DEFAULT_FRONTEND_SETTINGS.position,
+        chatWindowAnimation: DEFAULT_FRONTEND_SETTINGS.chatWindowAnimation,
+      });
+      setToast("Frontend appearance applied. Main configuration and knowledge were not changed.");
+    } catch (error) {
+      setFrontendSettingsError(error.message || "Could not apply frontend settings.");
+      setToast(`Could not apply frontend settings: ${error.message}`);
+    } finally {
+      setIsApplyingFrontend(false);
+    }
+  }
+
+  async function handleFrontendLogoChange(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setToast("Choose a PNG, JPEG, or WebP logo.");
+      return;
+    }
+    if (file.size < 1 || file.size > 512000) {
+      setToast("Logo must be smaller than 500 KB.");
+      return;
+    }
+    setIsUploadingFrontendLogo(true);
+    try {
+      const result = await uploadFrontendLogo(file);
+      setFrontendSettings((current) => ({ ...current, logoUrl: result.logoUrl, enabled: true }));
+      setToast("Logo uploaded to the draft. Click Apply Frontend Changes to publish it.");
+    } catch (error) {
+      setToast(`Could not upload logo: ${error.message}`);
+    } finally {
+      setIsUploadingFrontendLogo(false);
+    }
+  }
+
+  function renderFrontend() {
+    const previewSize = Number(frontendSettings.size) || 58;
+    const compactShapes = new Set([
+      "circle", "rounded-square", "soft-square", "rounded-triangle",
+      "soft-triangle", "rounded-diamond", "rounded-hexagon",
+    ]);
+    const compact = compactShapes.has(frontendSettings.shape);
+    const previewIconSize = Math.round(previewSize * (frontendSettings.logoUrl ? (compact ? 0.72 : 0.66) : (compact ? 0.44 : 0.62)));
+    const previewBackground = (() => {
+      const start = frontendSettings.backgroundColor;
+      const end = frontendSettings.gradientEndColor;
+      switch (frontendSettings.backgroundMode) {
+        case "solid": return start;
+        case "soft-gradient": return `linear-gradient(135deg, ${start}, color-mix(in srgb, ${end} 66%, ${start}))`;
+        case "dark-gradient": return `linear-gradient(135deg, color-mix(in srgb, ${start} 76%, black), color-mix(in srgb, ${end} 76%, black))`;
+        case "radial-gradient": return `radial-gradient(circle at 24% 16%, ${end}, ${start} 76%)`;
+        case "aurora-gradient": return `linear-gradient(125deg, ${start}, ${end}, #115e59)`;
+        case "gradient":
+        default: return `linear-gradient(135deg, ${start}, ${end})`;
+      }
+    })();
+    const previewIcons = { sparkles: "✦", chat: "●", bot: "▣", none: "" };
+
+    return (
+      <>
+        <SectionHeader
+          eyebrow="CUSTOMIZE"
+          title="Frontend"
+          description="Customize the floating Ask AI launcher without changing your main application configuration."
+        >
+          <button className="button button-secondary" onClick={resetFrontendSettings} disabled={isApplyingFrontend}>
+            Reset defaults
+          </button>
+          <button className="button button-primary" onClick={applyFrontendChanges} disabled={isApplyingFrontend || frontendSettingsLoading}>
+            {isApplyingFrontend ? "Applying frontend…" : "Apply Frontend Changes"}
+          </button>
+        </SectionHeader>
+
+        {frontendSettingsLoading && <div className="inline-callout">Loading saved frontend settings…</div>}
+        {frontendSettingsError && <div className="inline-callout frontend-settings-error">{frontendSettingsError}</div>}
+
+        <div className="frontend-settings-layout">
+          <div className="panel frontend-controls-panel">
+            <div className="panel-heading">
+              <div>
+                <h3>Launcher appearance</h3>
+                <p>Changes remain a preview until you click Apply Frontend Changes.</p>
+              </div>
+              <span className="status-pill">Independent settings</span>
+            </div>
+
+            <div className="frontend-form-grid">
+              <Field label="BUTTON LABEL" hint="Short label displayed in the launcher (maximum 24 characters).">
+                <input maxLength={24} value={frontendSettings.label} onChange={(event) => updateFrontendSetting("label", event.target.value)} />
+              </Field>
+
+              <Field label="BUTTON SIZE" hint="Drag to adjust the launcher size from 44 to 100 pixels.">
+                <div className="frontend-size-control">
+                  <input
+                    type="range"
+                    min="44"
+                    max="100"
+                    step="2"
+                    aria-label="Floating chatbot button size"
+                    value={Number(frontendSettings.size) || 58}
+                    onChange={(event) => updateFrontendSetting("size", Number(event.target.value))}
+                  />
+                  <output>{Number(frontendSettings.size) || 58}px</output>
+                </div>
+              </Field>
+
+              <Field label="BACKGROUND STYLE" hint="Choose a polished style for your brand.">
+                <select value={frontendSettings.backgroundMode} onChange={(event) => updateFrontendSetting("backgroundMode", event.target.value)}>
+                  <option value="gradient">Professional gradient</option>
+                  <option value="solid">Solid colour</option>
+                  <option value="soft-gradient">Soft gradient</option>
+                  <option value="dark-gradient">Deep gradient</option>
+                  <option value="radial-gradient">Radial gradient</option>
+                  <option value="aurora-gradient">Aurora gradient</option>
+                </select>
+              </Field>
+
+              <Field label="BACKGROUND COLOUR" hint="Choose a professional preset or use the colour picker.">
+                <div className="frontend-color-control frontend-palette-control">
+                  <select
+                    aria-label="Professional launcher background colour"
+                    value={FRONTEND_COLOR_PALETTE.some((item) => item.value === frontendSettings.backgroundColor) ? frontendSettings.backgroundColor : "custom"}
+                    onChange={(event) => {
+                      if (event.target.value !== "custom") updateFrontendSetting("backgroundColor", event.target.value)
+                    }}
+                  >
+                    <option value="custom">Custom colour</option>
+                    {FRONTEND_COLOR_PALETTE.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+                  </select>
+                  <span className="frontend-color-swatch" style={{ backgroundColor: frontendSettings.backgroundColor }} aria-hidden="true" />
+                  <input type="color" aria-label="Custom launcher background colour" value={frontendSettings.backgroundColor} onChange={(event) => updateFrontendSetting("backgroundColor", event.target.value)} />
+                  <code>{frontendSettings.backgroundColor}</code>
+                </div>
+              </Field>
+
+              {frontendSettings.backgroundMode !== "solid" && (
+                <Field label="GRADIENT END COLOUR" hint="Use another professional palette colour for a balanced blend.">
+                  <div className="frontend-color-control frontend-palette-control">
+                    <select
+                      aria-label="Professional launcher gradient end colour"
+                      value={FRONTEND_COLOR_PALETTE.some((item) => item.value === frontendSettings.gradientEndColor) ? frontendSettings.gradientEndColor : "custom"}
+                      onChange={(event) => {
+                        if (event.target.value !== "custom") updateFrontendSetting("gradientEndColor", event.target.value)
+                      }}
+                    >
+                      <option value="custom">Custom colour</option>
+                      {FRONTEND_COLOR_PALETTE.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+                    </select>
+                    <span className="frontend-color-swatch" style={{ backgroundColor: frontendSettings.gradientEndColor }} aria-hidden="true" />
+                    <input type="color" aria-label="Custom launcher gradient end colour" value={frontendSettings.gradientEndColor} onChange={(event) => updateFrontendSetting("gradientEndColor", event.target.value)} />
+                    <code>{frontendSettings.gradientEndColor}</code>
+                  </div>
+                </Field>
+              )}
+
+              <Field label="TEXT COLOUR">
+                <div className="frontend-color-control">
+                  <input type="color" aria-label="Launcher text colour" value={frontendSettings.textColor} onChange={(event) => updateFrontendSetting("textColor", event.target.value)} />
+                  <code>{frontendSettings.textColor}</code>
+                </div>
+              </Field>
+
+              <Field label="TEXT SIZE" hint="Choose between 10 and 24 pixels.">
+                <input type="number" min="10" max="24" value={frontendSettings.fontSize} onChange={(event) => updateFrontendSetting("fontSize", Number(event.target.value))} />
+              </Field>
+
+              <Field label="BUILT-IN ICON">
+                <select value={frontendSettings.icon} onChange={(event) => updateFrontendSetting("icon", event.target.value)}>
+                  <option value="sparkles">Sparkles</option>
+                  <option value="chat">Chat dot</option>
+                  <option value="bot">Bot tile</option>
+                  <option value="none">No icon</option>
+                </select>
+              </Field>
+            </div>
+
+            <div className="frontend-option-groups">
+              <Field label="BUTTON SHAPE" hint="Choose a shape with softened corners. The live preview updates immediately.">
+                <select
+                  className="frontend-shape-select"
+                  aria-label="Button shape"
+                  value={frontendSettings.shape}
+                  onChange={(event) => updateFrontendSetting("shape", event.target.value)}
+                >
+                  {FRONTEND_BUTTON_SHAPES.map((shape) => (
+                    <option value={shape.value} key={shape.value}>{shape.label}</option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field label="LOGO DISPLAY" hint="Choose whether the launcher shows a logo, label text, or both.">
+                <div className="frontend-display-mode-grid" role="group" aria-label="Launcher display mode">
+                  <button
+                    type="button"
+                    className={`frontend-display-mode ${frontendSettings.displayMode === 'logo-only' ? 'is-selected' : ''}`}
+                    aria-pressed={frontendSettings.displayMode === 'logo-only'}
+                    onClick={() => updateFrontendSetting("displayMode", "logo-only")}
+                  >
+                    <span className="frontend-display-demo frontend-display-demo--logo" aria-hidden="true">
+                      {frontendSettings.logoUrl ? <img src={frontendSettings.logoUrl} alt="" /> : <span>✦</span>}
+                    </span>
+                    <strong>Logo Only</strong>
+                    <small>Logo or built-in icon</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`frontend-display-mode ${frontendSettings.displayMode === 'logo-text' ? 'is-selected' : ''}`}
+                    aria-pressed={frontendSettings.displayMode === 'logo-text'}
+                    onClick={() => updateFrontendSetting("displayMode", "logo-text")}
+                  >
+                    <span className="frontend-display-demo frontend-display-demo--combo" aria-hidden="true">
+                      {frontendSettings.logoUrl ? <img src={frontendSettings.logoUrl} alt="" /> : <span className="frontend-display-demo-icon">✦</span>}
+                      <span>{frontendSettings.label || "Ask AI"}</span>
+                    </span>
+                    <strong>Logo + Text</strong>
+                    <small>Logo beside label</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={`frontend-display-mode ${frontendSettings.displayMode === 'text-only' ? 'is-selected' : ''}`}
+                    aria-pressed={frontendSettings.displayMode === 'text-only'}
+                    onClick={() => updateFrontendSetting("displayMode", "text-only")}
+                  >
+                    <span className="frontend-display-demo frontend-display-demo--text" aria-hidden="true">{frontendSettings.label || "Ask AI"}</span>
+                    <strong>Text Only</strong>
+                    <small>Label without a logo</small>
+                  </button>
+                </div>
+              </Field>
+
+            </div>
+
+                        <section className="frontend-advanced-settings" aria-labelledby="frontend-advanced-title">
+              <div className="frontend-advanced-heading">
+                <h4 id="frontend-advanced-title">Animations &amp; behaviour</h4>
+                <p>Fine-tune the launcher motion, interaction feedback, greeting, and screen position. Changes remain a preview until you apply them.</p>
+              </div>
+              <div className="frontend-advanced-grid">
+                <Field label="ENTRANCE ANIMATION" hint="Plays when the launcher first appears.">
+                  <select value={frontendSettings.entranceAnimation || 'none'} onChange={(event) => updateFrontendSetting("entranceAnimation", event.target.value)}>
+                    <option value="none">None</option>
+                    <option value="fade">Fade in</option>
+                    <option value="slide-up">Slide up</option>
+                    <option value="pop">Pop</option>
+                    <option value="bounce">Bounce in</option>
+                  </select>
+                </Field>
+                <Field label="ATTENTION EFFECT" hint="An optional subtle effect while the launcher is idle.">
+                  <select value={frontendSettings.attentionEffect || 'none'} onChange={(event) => updateFrontendSetting("attentionEffect", event.target.value)}>
+                    <option value="none">None</option>
+                    <option value="pulse">Soft pulse</option>
+                    <option value="glow">Glow</option>
+                  </select>
+                </Field>
+                <Field label="HOVER EFFECT" hint="Feedback when a visitor points at the launcher.">
+                  <select value={frontendSettings.hoverEffect || 'none'} onChange={(event) => updateFrontendSetting("hoverEffect", event.target.value)}>
+                    <option value="none">None</option>
+                    <option value="lift">Lift</option>
+                    <option value="grow">Grow</option>
+                    <option value="glow">Glow</option>
+                  </select>
+                </Field>
+                <Field label="CLICK EFFECT" hint="A small press effect when the launcher is clicked.">
+                  <select value={frontendSettings.clickEffect || 'none'} onChange={(event) => updateFrontendSetting("clickEffect", event.target.value)}>
+                    <option value="none">None</option>
+                    <option value="press">Press</option>
+                  </select>
+                </Field>
+
+                <Field label="HORIZONTAL OFFSET" hint="Spacing from the left or right screen edge.">
+                  <div className="frontend-advanced-range">
+                    <input type="range" min="8" max="80" step="1" aria-label="Launcher horizontal offset" value={Number(frontendSettings.horizontalOffset) || 24} onChange={(event) => updateFrontendSetting("horizontalOffset", Number(event.target.value))} />
+                    <output>{Number(frontendSettings.horizontalOffset) || 24}px</output>
+                  </div>
+                </Field>
+                <Field label="BOTTOM OFFSET" hint="Spacing from the bottom screen edge.">
+                  <div className="frontend-advanced-range">
+                    <input type="range" min="8" max="80" step="1" aria-label="Launcher bottom offset" value={Number(frontendSettings.verticalOffset) || 24} onChange={(event) => updateFrontendSetting("verticalOffset", Number(event.target.value))} />
+                    <output>{Number(frontendSettings.verticalOffset) || 24}px</output>
+                  </div>
+                </Field>
+                <Field label="MOBILE BUTTON SIZE" hint="The launcher can use a smaller size on narrow screens.">
+                  <div className="frontend-advanced-range">
+                    <input type="range" min="44" max="80" step="2" aria-label="Mobile chatbot button size" value={Number(frontendSettings.mobileSize) || 54} onChange={(event) => updateFrontendSetting("mobileSize", Number(event.target.value))} />
+                    <output>{Number(frontendSettings.mobileSize) || 54}px</output>
+                  </div>
+                </Field>
+                <Field label="WELCOME BUBBLE" hint="Optionally show a short greeting near the launcher.">
+                  <label className="frontend-toggle-row">
+                    <input type="checkbox" checked={Boolean(frontendSettings.welcomeBubbleEnabled)} onChange={(event) => updateFrontendSetting("welcomeBubbleEnabled", event.target.checked)} />
+                    <span>Show greeting bubble</span>
+                  </label>
+                </Field>
+                <Field label="WELCOME MESSAGE" hint="Maximum 120 characters. The message uses the configured text exactly.">
+                  <input type="text" maxLength={120} value={frontendSettings.welcomeMessage || ''} disabled={!frontendSettings.welcomeBubbleEnabled} onChange={(event) => updateFrontendSetting("welcomeMessage", event.target.value)} placeholder="Hi! How can I help?" />
+                </Field>
+                <Field label="WELCOME DELAY" hint="Seconds to wait before showing the greeting.">
+                  <div className="frontend-advanced-range">
+                    <input type="range" min="0" max="30" step="1" aria-label="Welcome bubble delay in seconds" value={Number(frontendSettings.welcomeDelaySeconds) || 0} disabled={!frontendSettings.welcomeBubbleEnabled} onChange={(event) => updateFrontendSetting("welcomeDelaySeconds", Number(event.target.value))} />
+                    <output>{Number(frontendSettings.welcomeDelaySeconds) || 0}s</output>
+                  </div>
+                </Field>
+                <Field label="NOTIFICATION DOT" hint="Show a small dot to indicate that the assistant is available.">
+                  <label className="frontend-toggle-row">
+                    <input type="checkbox" checked={Boolean(frontendSettings.notificationDotEnabled)} onChange={(event) => updateFrontendSetting("notificationDotEnabled", event.target.checked)} />
+                    <span>Show notification dot</span>
+                  </label>
+                </Field>
+              </div>
+              <p className="frontend-advanced-note">Animations automatically respect the visitor&apos;s reduced-motion accessibility preference.</p>
+            </section>
+
+            <div className="frontend-logo-field">
+              <label className="field">
+                <span className="field-label">COMPANY LOGO</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFrontendLogoChange} disabled={isUploadingFrontendLogo} />
+                <span className="field-hint">PNG, JPEG or WebP; maximum 500 KB. Uploaded logo is not live until you apply changes.</span>
+              </label>
+              {isUploadingFrontendLogo && <span className="field-hint">Uploading logo…</span>}
+              {frontendSettings.logoUrl && (
+                <div className="frontend-logo-current">
+                  <img src={frontendSettings.logoUrl} alt="Current launcher logo preview" />
+                  <button className="button button-secondary" onClick={() => updateFrontendSetting("logoUrl", "")}>Remove logo</button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="panel frontend-preview-panel">
+            <div className="panel-heading">
+              <div>
+                <h3>Live preview</h3>
+                <p>Preview only — the deployed launcher changes after applying.</p>
+              </div>
+            </div>
+            <div className="frontend-preview-canvas">
+              <div className="frontend-preview-page-label">YOUR APPLICATION</div>
+              <p className="frontend-preview-copy">This is how the floating launcher will appear on your host application.</p>
+              <button
+                type="button"
+                className={`frontend-preview-launcher launcher-shape--${frontendSettings.shape} launcher-mode--${frontendSettings.displayMode} frontend-entrance--${frontendSettings.entranceAnimation || "none"} frontend-attention--${frontendSettings.attentionEffect || "none"} frontend-hover--${frontendSettings.hoverEffect || "none"} frontend-click--${frontendSettings.clickEffect || "none"} frontend-position--${frontendSettings.position || "bottom-right"}`}
+                style={{
+                  height: `${previewSize}px`,
+                  width: compact ? `${previewSize}px` : (frontendSettings.displayMode === "logo-only" ? `${Math.round(previewSize * 1.28)}px` : "auto"),
+                  minWidth: compact ? `${previewSize}px` : undefined,
+                  padding: compact ? "4px" : `0 ${Math.round(previewSize * 0.33)}px 0 ${Math.round(previewSize * 0.22)}px`,
+                  gap: compact ? "1px" : `${Math.max(7, Math.round(previewSize * 0.155))}px`,
+                  flexDirection: compact ? "column" : "row",
+                  background: previewBackground,
+                  color: frontendSettings.textColor,
+                  fontSize: `${frontendSettings.fontSize}px`,
+                  "--launcher-horizontal-offset": `${Number(frontendSettings.horizontalOffset) || 24}px`,
+                  "--launcher-vertical-offset": `${Number(frontendSettings.verticalOffset) || 24}px`,
+                  "--launcher-effective-size": `${previewSize}px`,
+                  "--launcher-welcome-delay": `${Number(frontendSettings.welcomeDelaySeconds) || 0}s`,
+                }}
+                onClick={() => setToast("This is a preview; it does not open the chatbot.")}
+              >
+                {frontendSettings.displayMode !== "text-only" && (
+                  <span className={`frontend-preview-icon ${frontendSettings.logoUrl ? "has-logo" : ""}`} style={{ width: `${previewIconSize}px`, height: `${previewIconSize}px` }}>
+                    {frontendSettings.logoUrl ? <img src={frontendSettings.logoUrl} alt="" /> : previewIcons[frontendSettings.icon]}
+                  </span>
+                )}
+                {frontendSettings.displayMode !== "logo-only" && <span className="frontend-preview-label">{frontendSettings.label || "Ask AI"}</span>}
+              </button>
+              {frontendSettings.welcomeBubbleEnabled && (
+                <span className={`frontend-preview-welcome-bubble frontend-position--${frontendSettings.position || "bottom-right"}`} style={{
+                  "--launcher-horizontal-offset": `${Number(frontendSettings.horizontalOffset) || 24}px`,
+                  "--launcher-vertical-offset": `${Number(frontendSettings.verticalOffset) || 24}px`,
+                  "--launcher-effective-size": `${previewSize}px`,
+                  "--launcher-welcome-delay": `${Number(frontendSettings.welcomeDelaySeconds) || 0}s`,
+                }}>{frontendSettings.welcomeMessage || "Hi! How can I help?"}</span>
+              )}
+              {frontendSettings.notificationDotEnabled && (
+                <span className={`frontend-preview-notification frontend-position--${frontendSettings.position || "bottom-right"}`} style={{
+                  "--launcher-horizontal-offset": `${Number(frontendSettings.horizontalOffset) || 24}px`,
+                  "--launcher-vertical-offset": `${Number(frontendSettings.verticalOffset) || 24}px`,
+                  "--launcher-effective-size": `${previewSize}px`,
+                }} aria-label="Notification dot preview" />
+              )}
+            </div>
+            <p className="panel-footnote">Frontend Apply updates only the launcher settings. It does not publish system instructions, APIs, permissions or knowledge.</p>
+          </div>
+        </div>
+      </>
+    )
+  }
+
   const view = {
     overview: renderOverview,
     instructions: renderInstructions,
@@ -1274,6 +1867,7 @@ export default function App() {
     knowledge: renderKnowledge,
     integrations: renderIntegrations,
     permissions: renderPermissions,
+    frontend: renderFrontend,
   }[activePage]
 
   return (

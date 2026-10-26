@@ -1,4 +1,4 @@
-﻿import sqlite3
+import sqlite3
 from pathlib import Path
 
 
@@ -51,6 +51,16 @@ def init_db():
                     PRIMARY KEY (application_id, version),
                     FOREIGN KEY (application_id)
                         REFERENCES applications(application_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS frontend_settings (
+                    application_id TEXT PRIMARY KEY,
+                    draft_json TEXT NOT NULL,
+                    active_json TEXT,
+                    updated_at TEXT NOT NULL
                 )
                 """
             )

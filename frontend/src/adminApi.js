@@ -99,3 +99,32 @@ export async function uploadKnowledgeFile(file) {
         body: formData,
     });
 }
+
+export async function getFrontendSettings() {
+    return request(`${getApplicationPath()}/frontend-settings`);
+}
+
+export async function applyFrontendSettings(settings) {
+    return request(`${getApplicationPath()}/frontend-settings/apply`, {
+        method: "POST",
+        body: JSON.stringify(settings),
+    });
+}
+
+export async function uploadFrontendLogo(file) {
+    if (!file) throw new Error("Choose a logo image.");
+    const formData = new FormData();
+    formData.append("file", file);
+    return request(`${getApplicationPath()}/frontend-settings/logo`, {
+        method: "POST",
+        body: formData,
+    });
+}
+
+// System instructions AI mode v1 — generates a suggestion without saving or publishing it.
+export async function generateSystemInstructionSuggestion({ prompt }) {
+    return request(`${getApplicationPath()}/system-instruction-suggestions`, {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+    });
+}
